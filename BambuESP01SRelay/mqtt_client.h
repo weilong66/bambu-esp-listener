@@ -6,7 +6,16 @@
 #include <ArduinoJson.h>
 #include "config.h"
 
-/* 拓竹打印机本地 MQTT（TLS 8883）客户端：只读状态，不发送控制命令 */
+/* 拓竹打印机本地 MQTT（TLS 8883）客户端：只读状态，不发送控制命令
+ *
+ * 打印机离线（关机 / 断电 / 断网）时的处理原则：必须快速失败，不能把主循环卡住，
+ * 否则 HTTP 服务（页面）会一起无响应：
+ *   1. 重连前先做一次短超时 TCP 探测，不可达直接退避，不做 TLS 握手；
+ *   2. TCP 连接 / TLS 握手 / socket 读写都设上限，替代库默认的长阻塞；
+ *   3. 失败后 stop() 释放 BearSSL 上下文与缓冲区，避免反复失败累积堆碎片；
+ *   4. 连续失败指数退避（5s→10s→15s），断连较久后状态置 offline，
+ *      同时让继电器自动规则判定为“不满足条件”，不会一直保持吸合。
+ */
 class BambuMQTT {
 public:
   BambuMQTT() {
@@ -19,37 +28,55 @@ public:
     snprintf(_topicReport, sizeof(_topicReport), MQTT_TOPIC_REPORT, cfg.printer_device_id);
     snprintf(_topicRequest, sizeof(_topicRequest), MQTT_TOPIC_REQUEST, cfg.printer_device_id);
 
+    _secure.stop();  // 释放上一次连接可能残留的 TLS 上下文
     _secure.setInsecure();
     _secure.setBufferSizes(2048, 2048);
+    // BearSSL 的 TCP 连接、TLS 握手与读写都由该超时约束（内部 _run_until 使用）
+    _secure.setTimeout(MQTT_SOCKET_TIMEOUT_MS);
+
     _client.setServer(cfg.printer_ip, MQTT_PORT);
     // 缓冲必须容纳完整 pushall（3~4KB），否则超长报文会被库整包丢弃
     _client.setBufferSize(MQTT_BUFFER_SIZE);
     _client.setKeepAlive(30);
+    // 库默认读超时 15s：打印机断电后残留连接会阻塞主循环，这里压到秒级
+    _client.setSocketTimeout(MQTT_SOCKET_TIMEOUT_S);
     _client.setCallback(BambuMQTT::_staticCallback);
 
     _instance = this;
-    _lastReconnect = 0;
     _lastPoll = 0;
+    _retryAt = 0;      // 立即尝试连接
+    _failCount = 0;
+    _offline = false;
   }
 
   void disconnect() {
     if (_client.connected()) _client.disconnect();
+    _secure.stop();
     if (_status) _status->connected = false;
+    _failCount = 0;
+    _retryAt = 0;
+    _offline = false;
   }
 
   void loop() {
     if (_cfg == nullptr || _status == nullptr) return;
     if (strlen(_cfg->printer_ip) == 0) return;
 
-    if (!_client.connected()) {
+    // 自身没连上 WiFi 时无需尝试，避免无路由的 connect 白等超时
+    if (WiFi.status() != WL_CONNECTED) {
       _status->connected = false;
-      if (millis() - _lastReconnect >= MQTT_RECONNECT_INTERVAL) {
-        _lastReconnect = millis();
-        reconnect();
-      }
+      markOffline();
       return;
     }
 
+    if (!_client.connected()) {
+      _status->connected = false;
+      markOffline();
+      if ((long)(millis() - _retryAt) >= 0) reconnect();
+      return;
+    }
+
+    _offline = false;
     _client.loop();
 
     if (millis() - _lastPoll >= STATUS_POLL_INTERVAL) {
@@ -65,6 +92,8 @@ public:
 private:
   WiFiClientSecure _secure;
   PubSubClient _client;
+  /* 仅用于 TCP 可达性探测，不承载 TLS，占用极小 */
+  WiFiClient _probe;
   /* 完整 pushall 报文较大，文档放堆上（只分配一次，复用），避免占用回调栈 */
   DynamicJsonDocument _doc{JSON_DOC_SIZE};
   const DeviceConfig* _cfg = nullptr;
@@ -73,20 +102,63 @@ private:
   char _topicRequest[64];
   uint16_t _sequenceId = 1;
   unsigned long _lastPoll = 0;
-  unsigned long _lastReconnect = 0;
+  unsigned long _retryAt = 0;          // 下次允许重连的时刻
+  uint8_t _failCount = 0;              // 连续失败次数（退避用）
+  bool _offline = false;
+  unsigned long _offlineSince = 0;
 
   static BambuMQTT* _instance;
   static void _staticCallback(char* topic, uint8_t* payload, unsigned int length);
 
+  /* 断连一段时间后把状态标记为离线，避免页面一直显示旧的“打印中” */
+  void markOffline() {
+    unsigned long now = millis();
+    if (!_offline) {
+      _offline = true;
+      _offlineSince = now;
+    }
+    if (now - _offlineSince >= MQTT_OFFLINE_STATE_DELAY) {
+      _status->state = STATE_OFFLINE;
+    }
+  }
+
+  /* TCP 可达性探测：打印机离线时能在数百毫秒内失败 */
+  bool tcpReachable() {
+    _probe.setTimeout(MQTT_TCP_PROBE_TIMEOUT_MS);
+    bool ok = _probe.connect(_cfg->printer_ip, MQTT_PORT);
+    _probe.stop();
+    return ok;
+  }
+
+  /* 连续失败指数退避：5s → 10s → 15s 封顶 */
+  void scheduleRetry() {
+    if (_failCount < 4) _failCount++;
+    unsigned long interval = MQTT_RECONNECT_INTERVAL << (_failCount - 1);
+    if (interval == 0 || interval > MQTT_RECONNECT_MAX) interval = MQTT_RECONNECT_MAX;
+    _retryAt = millis() + interval;
+  }
+
   void reconnect() {
     if (_client.connected()) return;
+
+    if (!tcpReachable()) {
+      scheduleRetry();
+      return;
+    }
+
     char clientId[24];
     snprintf(clientId, sizeof(clientId), "esp-%08X", ESP.getChipId());
     if (_client.connect(clientId, MQTT_USERNAME, _cfg->printer_access_code)) {
       _status->connected = true;
+      _failCount = 0;
+      _retryAt = 0;
+      _offline = false;
       _client.subscribe(_topicReport);
       _lastPoll = millis();
       requestPushAll();
+    } else {
+      _secure.stop();  // 握手失败立即释放 TLS 上下文，防止堆耗尽
+      scheduleRetry();
     }
   }
 

@@ -21,6 +21,17 @@
 #define STATUS_POLL_INTERVAL     60000UL
 #define RELAY_UPDATE_INTERVAL     1000UL
 
+/* ---- MQTT 连接健壮性（打印机断电/离线时必须快速失败，不能阻塞主循环）----
+ * TCP 探测：重连前先用普通 socket 试连，不可达就直接退避，
+ *           避免对离线 IP 做耗时的 TLS 握手把 HTTP 服务一起卡住。
+ * socket 超时：BearSSL 的 TCP 连接 / TLS 握手 / 读写都由该 _timeout 统一约束，
+ *           库默认 15s 太长，打印机断电时会把主循环拖死。 */
+#define MQTT_TCP_PROBE_TIMEOUT_MS  800UL    // 可达性探测超时
+#define MQTT_SOCKET_TIMEOUT_S      3        // socket 超时（秒）
+#define MQTT_SOCKET_TIMEOUT_MS     (MQTT_SOCKET_TIMEOUT_S * 1000UL)
+#define MQTT_RECONNECT_MAX         15000UL  // 连续失败退避上限
+#define MQTT_OFFLINE_STATE_DELAY   15000UL  // 断连多久后把状态标记为 offline
+
 // ---- HTTP ----
 #define HTTP_PORT 80
 
@@ -125,10 +136,10 @@ enum RelayMode : uint8_t {
 struct RelaySettings {
   uint8_t  mode           = RELAY_MODE_MANUAL;  // 默认手动，避免意外动作
   uint8_t  trigger        = RELAY_TRIG_PRINTING;// 触发条件掩码
-  uint16_t delay_on       = 0;                  // 满足条件后延时吸合（秒）
-  uint16_t delay_off      = 0;                  // 条件消失后延时断开（秒）
-  int16_t  temp_threshold = 0;                  // 温度阈值 °C，0=禁用
-  uint16_t override_min   = 5;                  // 手动操作接管分钟，0=不接管
+  uint16_t delay_on       = 60;                  // 满足条件后延时吸合（秒）
+  uint16_t delay_off      = 60;                  // 条件消失后延时断开（秒）
+  int16_t  temp_threshold = 200;                  // 温度阈值 °C，0=禁用
+  uint16_t override_min   = 2;                  // 手动操作接管分钟，0=不接管
 };
 
 /* =================================================================

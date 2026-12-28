@@ -2,7 +2,21 @@
 
 ## 前言
 
-> 该固件完全由 DeepSeek-V4.1-Flash 参考github上的开源项目编写而成。
+该示例由 TRAE + DeepSeek-V4.1-Flash 模型参考github上的开源项目编写而成，全程由AI编写。
+
+文中引用的协议细节、API 规范、库依赖等内容归各自原作者所有，引用来源见文末「[致谢](##致谢)」章节。
+
+如下载使用本示例，请严格遵守所涉许可证的条款要求，否则后果自负。
+
+AI产出的设计方案：[PLAN.md](PLAN.md)
+
+---
+
+2026.12.28：项目持续运行了将近两个月，修复一个恶性BUG，其余功能基本没有问题，可以长期运行。主分支非必要不再维护，如需额外功能，请自行让AI开发。
+
+
+
+## 功能
 
 基于 **ESP-01S（1MB Flash）** 的拓竹（Bambu Lab）打印机局域网 Web 监视器，附带一路 **5V 继电器控制**。
 
@@ -10,11 +24,8 @@
 
 - 固件：[BambuESP01SRelay.ino](BambuESP01SRelay.ino) + 模块头文件，Arduino IDE 直接打开 sketch 即可
 - 配置集中：[config.h](config.h)（常量、引脚、时序、数据结构都在这里）
-- 设计方案：[PLAN.md](PLAN.md)
 
----
-
-## 功能
+**功能介绍**：
 
 - 全量状态监视：打印机状态、喷嘴/热床/腔体温度、进度/图层/剩余时间、速度档位、4 路风扇、喷嘴与热床类型、AMS 耗材、错误码/HMS、WiFi 信号
 - **纯监视器**：不发送任何打印控制命令，只订阅 printer report
@@ -25,28 +36,29 @@
 - 失联自动重连；无 WiFi 配置或连接失败时自动进入 AP 配网模式
 - HTTP OTA：上传 `.bin` 即升级，无需反复插串口
 
----
+***
 
 ## 硬件清单
 
-| 部件 | 说明 |
-|---|---|
-| ESP-01S | AI-Thinker，1MB Flash，80KB RAM |
-| ESP-01S 继电器模块 | 5V 供电，GPIO0 控制，低电平触发，10A/250VAC |
-| 5V 电源 | **≥250mA**，勿用 CH340 串口板供电 |
-| USB 下载器 | 仅首次烧录需要，后续走 OTA |
+| 部件                | 说明                                                         |
+| ------------------- | ------------------------------------------------------------ |
+| ESP-01S             | AI-Thinker，1MB Flash，80KB RAM                              |
+| ESP-01S Relay       | ESP-01S 继电器模块，5V 供电，GPIO0 控制，低电平触发，10A/250VAC |
+| 5V 电源             | **≥250mA**，勿用 CH340 串口板供电                            |
+| CH340C 下载器(建议) | 仅首次烧录需要，后续可走 OTA                                 |
 
 ### 接线
 
-继电器板为 2×4 排母，ESP-01S 直接插入：
+继电器板为 2×4 排母，ESP-01S 直接插入。
 
-- `VCC` / `GND` → 5V 电源（与 ESP-01S 共地）
-- `GPIO0` → 继电器控制（板上已有驱动三极管/光耦）
+继电器版接线：
+
+- `5V` 和 `GND` → 5V 电源
 - 继电器输出 `COM` / `NO` / `NC` → 被控负载（建议默认用 NO 常开）
 
-> **重要**：GPIO0 同时是 ESP8266 的启动/烧录复用脚。上电复位瞬间若 GPIO0 被拉低，芯片会进入下载模式而不运行固件。`setup()` 中已把继电器初始化放在最前，但**烧录时必须把 ESP-01S 从继电器板上拔下**。
+> **注意**：GPIO0 同时是 ESP8266 的启动/烧录复用脚。上电复位瞬间若 GPIO0 被拉低，芯片会进入下载模式而不运行固件。如果你使用其它烧录器，**烧录时必须把 ESP-01S 从继电器板上拔下**。
 
----
+***
 
 ## 目录内容
 
@@ -65,7 +77,7 @@ BambuESP01SRelay/
 
 Arduino IDE 会把 sketch 目录里的 `.ino` 作为主文件、其余 `.h` 作为普通头文件一起编译，无需额外配置。
 
----
+***
 
 ## 关键配置（config.h）
 
@@ -110,7 +122,7 @@ struct RelaySettings {
 
 打印机参数（IP / Device ID / 访问码）保存在 EEPROM，通过 Web 页面修改，**不需要改代码重编译**。
 
----
+***
 
 ## 继电器自动规则
 
@@ -121,39 +133,37 @@ struct RelaySettings {
 
 触发条件（可多选，掩码 `trigger`）：
 
-| 位 | 条件 | 说明 |
-|---|---|---|
-| 0x01 | 打印中 | `gcode_state = RUNNING` |
-| 0x02 | 暂停 | `gcode_state = PAUSE/PAUSED` |
-| 0x04 | 故障 | `gcode_state = ERROR/FAILED` |
+| 位    | 条件   | 说明                           |
+| ---- | ---- | ---------------------------- |
+| 0x01 | 打印中  | `gcode_state = RUNNING`      |
+| 0x02 | 暂停   | `gcode_state = PAUSE/PAUSED` |
+| 0x04 | 故障   | `gcode_state = ERROR/FAILED` |
 | 0x08 | 温度阈值 | 喷嘴或热床当前温度 ≥ `temp_threshold` |
 
 参数：
 
-| 参数 | 说明 |
-|---|---|
-| `delay_on` | 条件满足后延时吸合（秒），0=立即 |
-| `delay_off` | 条件消失后延时断开（秒），0=立即 |
-| `temp_threshold` | 温度阈值 °C，0=禁用温度条件 |
-| `override_min` | 手动操作后接管分钟数，期间自动规则暂停，0=不接管 |
+| 参数               | 说明                        |
+| ---------------- | ------------------------- |
+| `delay_on`       | 条件满足后延时吸合（秒），0=立即         |
+| `delay_off`      | 条件消失后延时断开（秒），0=立即         |
+| `temp_threshold` | 温度阈值 °C，0=禁用温度条件          |
+| `override_min`   | 手动操作后接管分钟数，期间自动规则暂停，0=不接管 |
 
 规则引擎每 1 秒执行一次；规则修改经 `/api/relay`（`settings`）保存到 EEPROM 并立即生效。上电始终为断开态（`RELAY_POWER_ON_STATE=false`），运行态不持久化。
 
-> 配置版本已升至 v2（新增继电规则字段）。从旧固件升级后 EEPROM 配置会失效，需要重新配网/填打印机参数。
-
----
+***
 
 ## 机型适配（编译期）
 
 在 [config.h](config.h) 顶部把 `PRINTER_MODEL` 改成你的机型后重新编译，页面会按机型能力隐藏不存在的参数：
 
-| 机型 | 宏 | 腔体温度 | 辅助风扇 | 腔体风扇 | 热床类型 | 喷嘴信息 |
-|---|---|---|---|---|---|---|
-| X1C / X1E | `PRINTER_MODEL_X1C` / `_X1E` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| P1S | `PRINTER_MODEL_P1S` | – | ✓ | ✓ | ✓ | ✓ |
-| P1P | `PRINTER_MODEL_P1P` | – | – | – | ✓ | ✓ |
-| A1 | `PRINTER_MODEL_A1` | – | – | – | – | – |
-| A1 mini | `PRINTER_MODEL_A1MINI` | – | – | – | – | – |
+| 机型        | 宏                            | 腔体温度 | 辅助风扇 | 腔体风扇 | 热床类型 | 喷嘴信息 |
+| --------- | ---------------------------- | ---- | ---- | ---- | ---- | ---- |
+| X1C / X1E | `PRINTER_MODEL_X1C` / `_X1E` | ✓    | ✓    | ✓    | ✓    | ✓    |
+| P1S       | `PRINTER_MODEL_P1S`          | –    | ✓    | ✓    | ✓    | ✓    |
+| P1P       | `PRINTER_MODEL_P1P`          | –    | –    | –    | ✓    | ✓    |
+| A1        | `PRINTER_MODEL_A1`           | –    | –    | –    | –    | –    |
+| A1 mini   | `PRINTER_MODEL_A1MINI`       | –    | –    | –    | –    | –    |
 
 - **AMS 独立开关**：`HAS_AMS`（0/1）。A1/A1 mini 的 AMS lite 属选配，未装就设为 0，整张「耗材 / AMS」卡片会隐藏。
 - 每个能力对应 `FEAT_CHAMBER_TEMP` / `FEAT_AUX_FAN` / `FEAT_CHAMBER_FAN` / `FEAT_BED_TYPE` / `FEAT_NOZZLE_INFO`，与实机或改装情况不符时可直接改 0/1。
@@ -161,53 +171,63 @@ struct RelaySettings {
 
 说明：各家社区文档没有权威的「机型 → MQTT 字段」对照表，上表按机型公开硬件差异设定（P1S 有侧向辅助风扇与腔体风扇；A1 系列仅部件风扇 + 热端风扇）。部分字段（尤其 P1 系列的 `chamber_temper`）会随固件版本出现或缺失，因此默认按“无”处理，需要时手动打开对应 `FEAT_*`。
 
----
+***
 
 ## Arduino IDE 编译与烧录
 
 ### 1. 安装环境
 
-- 开发板管理器：`esp8266`（ESP8266 Community）3.x
-- 库管理器：`PubSubClient`（knolleary）、`ArduinoJson`（**必须 6.x**，推荐 6.21.3；7.x 会编译报错）
+1. 安装并打开 Arduino IDE
+2. 在库管理器中安装以下库：
+   - ArduinoJson（仅支持 v6.x，建议 v6.21.3）
+   - PubSubClient（建议 v2.8+）
+
+3. 在开发板管理器中安装 ESP8266 开发板管理器（建议 v3.1.2+）
+4. 安装成功后，依次点击：工具 -> 开发板 -> esp8266 -> Generic ESP8266 Module
 
 ### 2. 开发板设置（Generic ESP8266 Module）
 
-| 选项 | 值 |
-|---|---|
-| Flash Size | **1MB (FS:64KB OTA:~470KB)** |
-| Flash Mode | DOUT |
-| CPU Frequency | 80 MHz |
-| Upload Speed | 115200 |
-| Reset Method | 默认 |
+| 选项          | 值                            |
+| ------------- | ----------------------------- |
+| Upload Speed  | 115200                        |
+| Flash Size    | **1MB (FS:64KB OTA:\~470KB)** |
+| Flash Mode    | DOUT                          |
+| Reset Method  | 默认                          |
+| CPU Frequency | 80 MHz                        |
+
+- 未提及的配置保持默认即可。
 
 固件约 453KB，470KB 的 OTA 槽刚好装下，同时保留 OTA 能力。
 
 ### 3. 烧录（首次）
 
-1. 把 ESP-01S **从继电器板上拔下**
-2. 用 USB 下载器连接：TX↔RX 交叉、共地、3.3V 供电（或转接板 5V 输入 + 板载 LDO）
-3. **GPIO0 接 GND** 后再上电/插拔 USB，进入下载模式
+1. 把 ESP-01S 插到 CH340C 下载烧录器上，然后将烧录器插到电脑上。
+2. 在设备管理器检查并记下烧录器的端口。
+3. 在 Arduino IDE 中选择 `工具 -> 端口` ，在其中选择烧录器的端口。
 4. Arduino IDE 点击上传
-
-> ESP-01S 没有自动复位电路，必须手动拉低 GPIO0 再上电，否则会报 `Failed to connect to ESP8266: Timed out waiting for packet header`。
 
 ### 4. 后续 OTA
 
-`项目 → 导出已编译的二进制文件` 得到 `.bin`，访问 `http://<设备IP>/update` 上传，设备自动重启。
+`项目 → 导出已编译的二进制文件` ，编译完成后在build文件夹中找到导出的 `.bin` 文件，访问 `http://<设备IP>/update` 上传，设备自动重启。
 
-OTA 页面会显示当前可用 OTA 空间；上传前后各有一层校验，被拒绝时设备继续运行原固件、不重启：
+OTA 页面会显示当前可用 OTA 空间；
+上传前后各有一层校验，被拒绝时设备继续运行原固件、不重启：
 
-| 校验 | 触发时机 | 拒绝条件 |
-|---|---|---|
-| 扩展名 | 浏览器 + 设备端 | 文件名不以 `.bin` 结尾 |
-| 文件大小 | 浏览器（立即拦截）+ 设备端读 `Content-Length` | 超出可用 OTA 空间 |
-| 固件头 | 设备端首个数据块 | 首字节不是 `0xE9`（即不是 ESP8266 应用固件） |
-| 写入总量 | 设备端逐块写入 | 累计超过 OTA 空间，立即中止 |
-| 写入结果 | `Update.end()` | 校验/写入失败，返回具体原因 |
+| 校验   | 触发时机                             | 拒绝条件                           |
+| ---- | -------------------------------- | ------------------------------ |
+| 扩展名  | 浏览器 + 设备端                        | 文件名不以 `.bin` 结尾                |
+| 文件大小 | 浏览器（立即拦截）+ 设备端读 `Content-Length` | 超出可用 OTA 空间                    |
+| 固件头  | 设备端首个数据块                         | 首字节不是 `0xE9`（即不是 ESP8266 应用固件） |
+| 写入总量 | 设备端逐块写入                          | 累计超过 OTA 空间，立即中止               |
+| 写入结果 | `Update.end()`                   | 校验/写入失败，返回具体原因                 |
 
-对应 HTTP 状态：成功 `200 text/plain: OK`；被拒绝 `400` + 原因；写入失败 `500` + `Update` 错误信息。浏览器页面会把原因显示在 `#msg` 里。
+对应 HTTP 状态：
 
----
+- 成功 `200 text/plain: OK`；
+- 被拒绝 `400` + 原因；
+- 写入失败 `500` + `Update` 错误信息。浏览器页面会把原因显示在 `#msg` 里。
+
+***
 
 ## 首次配网
 
@@ -225,7 +245,7 @@ OTA 页面会显示当前可用 OTA 空间；上传前后各有一层校验，�
 
 > 打印机需开启 **LAN Only Mode / 局域网模式**，并确保 ESP-01S 与打印机同网段。
 
----
+***
 
 ## Web 面板
 
@@ -242,24 +262,24 @@ OTA 页面会显示当前可用 OTA 空间；上传前后各有一层校验，�
 
 页面每 3 秒轮询 `/api/status` 与 `/api/relay`。
 
----
+***
 
 ## REST API
 
 所有接口返回 `application/json`，并带 `Access-Control-Allow-Origin: *`。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/` | Web 面板 |
-| GET | `/api/status` | 打印状态与 MQTT 连接状态 |
-| GET | `/api/config` | 当前 WiFi / 打印机 / 继电器规则配置 |
-| POST | `/api/wifi` | body：`{"ssid":"...","pass":"..."}`，保存后重启 |
-| POST | `/api/printer` | body：`{"ip":"...","device_id":"...","access_code":"..."}` |
-| POST | `/api/reset` | 清除 EEPROM 配置并重启 |
-| GET | `/api/relay` | 继电器状态 + 规则 + 运行时（`on/mode/want/override/...`） |
-| POST | `/api/relay` | 手动 `{"on":true}` / `{"toggle":true}`；改规则 `{"settings":{...}}` |
-| GET | `/update` | OTA 上传页面（显示可用 OTA 空间） |
-| POST | `/upload` | OTA 上传入口（仅 `.bin`，校验大小与固件头） |
+| 方法   | 路径             | 说明                                                            |
+| ---- | -------------- | ------------------------------------------------------------- |
+| GET  | `/`            | Web 面板                                                        |
+| GET  | `/api/status`  | 打印状态与 MQTT 连接状态                                               |
+| GET  | `/api/config`  | 当前 WiFi / 打印机 / 继电器规则配置                                       |
+| POST | `/api/wifi`    | body：`{"ssid":"...","pass":"..."}`，保存后重启                      |
+| POST | `/api/printer` | body：`{"ip":"...","device_id":"...","access_code":"..."}`     |
+| POST | `/api/reset`   | 清除 EEPROM 配置并重启                                               |
+| GET  | `/api/relay`   | 继电器状态 + 规则 + 运行时（`on/mode/want/override/...`）                 |
+| POST | `/api/relay`   | 手动 `{"on":true}` / `{"toggle":true}`；改规则 `{"settings":{...}}` |
+| GET  | `/update`      | OTA 上传页面（显示可用 OTA 空间）                                         |
+| POST | `/upload`      | OTA 上传入口（仅 `.bin`，校验大小与固件头）                                   |
 
 示例：
 
@@ -268,7 +288,7 @@ curl http://192.168.1.50/api/status
 curl -X POST http://192.168.1.50/api/relay -H "Content-Type: application/json" -d "{\"on\":true}"
 ```
 
----
+***
 
 ## MQTT 协议说明
 
@@ -280,33 +300,30 @@ curl -X POST http://192.168.1.50/api/relay -H "Content-Type: application/json" -
 
 > `pushall` 完整报文可达 3~4KB（剩余时间 `mc_remaining_time` 等字段主要来自完整报文），因此 PubSubClient 缓冲设为 4096、解析文档设为 4096（堆上复用），容量不足时库会整包丢弃报文。
 
----
+***
 
 ## 故障排查
 
-| 现象 | 排查方向 |
-|---|---|
-| `Timed out waiting for packet header` | 未进入下载模式：GPIO0 未拉低、ESP 仍插在继电器板上、供电不足 |
-| 继电器行为相反 | 修改 `RELAY_ACTIVE_LEVEL` 为 `LOW`，重新编译 |
-| 上电不运行、串口无输出 | GPIO0 被继电器板拉低进入下载模式，检查供电与接线 |
-| 继电器不吸合 / 反复复位 | 供电不足，换 ≥250mA 的 5V 电源，勿用串口板供电 |
-| 串口无日志 | TX/RX 是否交叉、下载器是否 3.3V 电平、波特率 115200 |
-| 状态一直 unknown | 检查打印机 IP、Device ID、Access Code；确认局域网模式；确认同网段 |
+| 现象                                    | 排查方向                                                                                         |
+| ------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Timed out waiting for packet header` | 未进入下载模式：GPIO0 未拉低、ESP 仍插在继电器板上、供电不足                                                          |
+| 继电器行为相反                               | 修改 `RELAY_ACTIVE_LEVEL` 为 `LOW`，重新编译                                                         |
+| 上电不运行、串口无输出                           | GPIO0 被继电器板拉低进入下载模式，检查供电与接线                                                                  |
+| 继电器不吸合 / 反复复位                         | 供电不足，换 ≥250mA 的 5V 电源，勿用串口板供电                                                                |
+| 串口无日志                                 | TX/RX 是否交叉、下载器是否 3.3V 电平、波特率 115200                                                          |
+| 状态一直 unknown                          | 检查打印机 IP、Device ID、Access Code；确认局域网模式；确认同网段                                                 |
 | 剩余时间一直显示 — / 串口出现 `JSON parse failed` | 完整 `pushall` 报文超出缓冲：在 `config.h` 增大 `MQTT_BUFFER_SIZE`（如 5120）与 `JSON_DOC_SIZE`（如 6144）后重新编译 |
-| MQTT 连接失败 | 访问码错误或未开启 LAN 模式；串口日志查看 TLS 握手结果 |
-| 搜不到设备 IP | 路由器后台查 DHCP 列表；或恢复出厂后重新配网 |
-| OTA 上传失败 | 确认选的是 `.bin`；空间不足时先 `/api/reset` 清配置 |
-| 编译报 ArduinoJson 错误 | 需 ArduinoJson **6.x**（代码使用 `StaticJsonDocument`）；7.x 请卸载后装 6.21.3 |
+| MQTT 连接失败                             | 访问码错误或未开启 LAN 模式；串口日志查看 TLS 握手结果                                                             |
+| 搜不到设备 IP                              | 路由器后台查 DHCP 列表；或恢复出厂后重新配网                                                                    |
+| OTA 上传失败                              | 确认选的是 `.bin`；空间不足时先 `/api/reset` 清配置                                                         |
+| 编译报 ArduinoJson 错误                    | 需 ArduinoJson **6.x**（代码使用 `StaticJsonDocument`）；7.x 请卸载后装 6.21.3                            |
 
----
+***
 
 ## 注意事项
 
 - 继电器负载侧为 **220V 强电**，接线务必断电操作，非专业人员请勿直接接触。
-- 仓库 `.gitignore` 当前忽略除 README/LICENSE 外的所有文件，如需用 Git 跟踪源码需调整该规则。
 - 1MB Flash 空间紧张，新增功能时保持 PROGMEM + 小缓冲策略，固件体积别超过 470KB。
-
-
 
 ## 致谢
 
@@ -314,14 +331,16 @@ curl -X POST http://192.168.1.50/api/relay -H "Content-Type: application/json" -
 
 - Bambu 打印机 API 协议文档：[Doridian/OpenBambuAPI](https://github.com/Doridian/OpenBambuAPI)（本地缓存见 `doc/mqtt.md`）
 - ESP8266 HTTP OTA 实现参考：[kldzj/esphome-chamber-sentinel](https://github.com/kldzj/esphome-chamber-sentinel)
-- WiFi AP 配置模式 + Web Dashboard 风格参考：[VR6syncro/Bambulab_Esp32_LEDController](
+- WiFi AP 配置模式 + Web Dashboard 风格参考：[vr6syncro/Bambulab_Esp32_LEDController](https://github.com/vr6syncro/Bambulab_Esp32_LEDController)
 - 继电器控制参考：继电器模块商家提供的继电器电路图和参考固件源码。
 
-> 未提到的设计则来源于AI自行发挥和根据成品产生的个人需求。
+> 其余未提到的设计则来源于AI自行发挥和实际使用后新产生的个性化需求。
 
----
+***
 
-### 与Agent的完整对话证明
+### 完整对话证明
+
+以下为与Ai Agent的完整对话，用于证明该项目完全由AI编写。
 
 ![trae-share-001-1793446725494](./attachments/trae-share-001-1793446725494.png)
 

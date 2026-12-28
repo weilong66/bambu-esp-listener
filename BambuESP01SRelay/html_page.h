@@ -420,7 +420,7 @@ document.getElementById('f').addEventListener('submit',function(e){
   var xhr=new XMLHttpRequest();
   xhr.open('POST','/upload');
   xhr.upload.onprogress=function(ev){if(ev.lengthComputable){el('p').max=ev.total;el('p').value=ev.loaded;el('msg').textContent='上传中 '+Math.round(ev.loaded*100/ev.total)+'%';}};
-  xhr.onload=function(){el('msg').textContent=xhr.status===200?'上传成功，设备重启中…':'上传失败（'+(xhr.responseText||xhr.status)+'）';};
+  xhr.onload=function(){el('msg').textContent=xhr.status===200?'上传成功，请在设备重启后手动返回面板。':'上传失败（'+(xhr.responseText||xhr.status)+'）';};
   xhr.onerror=function(){el('msg').textContent='网络错误';};
   xhr.send(fd);
 });
