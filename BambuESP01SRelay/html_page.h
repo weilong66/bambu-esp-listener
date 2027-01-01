@@ -57,7 +57,7 @@ input[type=number]{font-variant-numeric:tabular-nums;}
 .checks input{width:auto;margin:0;accent-color:var(--accent);}
 .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
 .hint{color:var(--sub);font-size:12px;line-height:1.5;margin-top:10px;}
-.off{opacity:.4;}
+.off{opacity:.55;}
 .tag{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid var(--line);border-radius:6px;font-size:10px;color:var(--sub);vertical-align:middle;}
 .foot{text-align:center;color:var(--sub);font-size:12px;padding:8px 0 22px;}
 a{color:var(--accent);text-decoration:none;}
@@ -127,8 +127,7 @@ a{color:var(--accent);text-decoration:none;}
   <section class="card wide">
     <h2>继电器控制</h2>
     <div class="row"><span class="k"><span id="relayLed" class="led"></span><span id="relayState">…</span></span><span class="v" id="relayMode">—</span></div>
-    <div class="row"><span class="k">自动目标</span><span class="v" id="relayWant">—</span></div>
-    <div class="row"><span class="k">本次吸合</span><span class="v" id="relayEvent">—</span></div>
+    <div class="row"><span class="k">自动状态</span><span class="v" id="relayAuto">—</span></div>
     <div class="row"><span class="k">手动接管</span><span class="v" id="relayOverride">—</span></div>
     <div class="btns">
       <button class="on" onclick="relaySet(true)">开启</button>
@@ -300,8 +299,8 @@ async function refreshRelay(){
     el('relayLed').className='led'+(d.on?' on':'');
     setV('relayState',d.on?'已闭合 (ON)':'已断开 (OFF)');
     setV('relayMode',(MODE_MAP[d.mode]||'手动')+'模式');
-    setV('relayWant',d.mode===1?(d.want?'满足条件':'未满足'):'不适用');
-    setV('relayEvent',d.mode===2?(d.event_remain>0?('剩 '+fmtTime(d.event_remain)):(d.on?'一直吸合':'未触发')):'不适用');
+    setV('relayAuto',d.mode===1?(d.want?'满足条件':'未满足')
+      :(d.mode===2?(d.event_remain>0?('吸合中 · 剩 '+fmtTime(d.event_remain)):(d.on?'吸合中':'未触发')):'不适用'));
     setV('relayOverride',d.override?('接管中，剩余 '+fmtTime(d.override_remain)):'无');
     setBadge('relayBadge',d.on?'继电器 ON':'继电器 OFF',d.on?'ok':'');
   }catch(e){}
@@ -318,19 +317,16 @@ async function relayToggle(){
     await refreshRelay();
   }catch(e){el('relayErr').textContent='继电器操作失败';}
 }
-function setGroupEnabled(id,enabled){
+function setGroupDim(id,active){
   var box=el(id);
-  if(!box)return;
-  box.classList.toggle('off',!enabled);
-  var list=box.querySelectorAll('input,select');
-  for(var i=0;i<list.length;i++)list[i].disabled=!enabled;
+  if(box)box.classList.toggle('off',!active);
 }
 function applyModeState(){
   var m=parseInt(el('rMode').value,10);
   var auto=m===1,ev=m===2;
-  setGroupEnabled('grpTrigger',auto);
-  setGroupEnabled('grpContinuous',auto);
-  setGroupEnabled('grpEvent',ev);
+  setGroupDim('grpTrigger',auto);
+  setGroupDim('grpContinuous',auto);
+  setGroupDim('grpEvent',ev);
 }
 function relayTriggerMask(){
   var m=0;
