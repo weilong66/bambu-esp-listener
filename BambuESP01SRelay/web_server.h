@@ -125,7 +125,7 @@ private:
   }
 
   void _handleConfig() {
-    StaticJsonDocument<768> doc;
+    StaticJsonDocument<1024> doc;   // /api/config：字段较多，留足余量
     doc["wifi_ssid"] = _cfg->wifi_ssid;
     doc["wifi_password"] = _cfg->wifi_password;
     doc["printer_ip"] = _cfg->printer_ip;
@@ -138,6 +138,8 @@ private:
     doc["relay_delay_off"] = _cfg->relay.delay_off;
     doc["relay_temp_threshold"] = _cfg->relay.temp_threshold;
     doc["relay_override_min"] = _cfg->relay.override_min;
+    doc["relay_pause_min"] = _cfg->relay.pause_min;
+    doc["relay_event_run_min"] = _cfg->relay.event_run_min;
 
     // 机型能力：前端据此隐藏不适用的参数区块
     doc["model"] = MODEL_NAME;
@@ -207,7 +209,7 @@ private:
   /* ---------------- 继电器 ---------------- */
 
   void _relayJson(String& body) {
-    StaticJsonDocument<320> doc;
+    StaticJsonDocument<448> doc;
     unsigned long now = millis();
     doc["on"] = _relay->isOn();
     doc["mode"] = _cfg->relay.mode;
@@ -216,6 +218,9 @@ private:
     doc["delay_off"] = _cfg->relay.delay_off;
     doc["temp_threshold"] = _cfg->relay.temp_threshold;
     doc["override_min"] = _cfg->relay.override_min;
+    doc["pause_min"] = _cfg->relay.pause_min;
+    doc["event_run_min"] = _cfg->relay.event_run_min;
+    doc["event_remain"] = _relay->eventRemain(now);
     doc["override"] = _relay->overrideActive(now);
     doc["override_remain"] = _relay->overrideRemain(now);
     doc["want"] = _relay->want();
@@ -229,7 +234,7 @@ private:
   }
 
   void _handleRelayPost() {
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<384> doc;
     if (deserializeJson(doc, _server.arg("plain"))) {
       _sendJson(400, "{\"error\":\"bad json\"}");
       return;
@@ -248,7 +253,7 @@ private:
       }
       if (s.containsKey("mode")) {
         uint8_t m = (uint8_t)(s["mode"] | RELAY_MODE_MANUAL);
-        _cfg->relay.mode = (m > RELAY_MODE_AUTO) ? RELAY_MODE_MANUAL : m;
+        _cfg->relay.mode = (m > RELAY_MODE_EVENT) ? RELAY_MODE_MANUAL : m;
       }
       if (s.containsKey("trigger")) {
         uint8_t t = (uint8_t)(s["trigger"] | 0);
@@ -258,6 +263,14 @@ private:
       if (s.containsKey("delay_off"))   _cfg->relay.delay_off = (uint16_t)(s["delay_off"] | 0);
       if (s.containsKey("temp_threshold")) _cfg->relay.temp_threshold = (int16_t)(s["temp_threshold"] | 0);
       if (s.containsKey("override_min"))_cfg->relay.override_min = (uint16_t)(s["override_min"] | 0);
+      if (s.containsKey("pause_min")) {
+        uint16_t v = (uint16_t)(s["pause_min"] | 0);
+        _cfg->relay.pause_min = (v > 1440) ? 1440 : v;
+      }
+      if (s.containsKey("event_run_min")) {
+        uint16_t v = (uint16_t)(s["event_run_min"] | 0);
+        _cfg->relay.event_run_min = (v > 1440) ? 1440 : v;
+      }
       if (_cfg->relay.trigger == 0) _cfg->relay.trigger = RELAY_TRIG_PRINTING;
 
       _storage->save(*_cfg);

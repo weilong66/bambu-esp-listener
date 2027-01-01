@@ -23,7 +23,8 @@ private:
   bool _on = false;
 };
 
-/* 继电器规则引擎：手动 / 自动（按打印状态与温度），带延时与手动接管 */
+/* 继电器规则引擎：手动 / 自动·连续（按打印状态与温度） / 自动·事件（打印结束或暂停超时后吸合）
+ * 三种模式共用延时、手动接管与上电安全态；自动·事件模式打印过程中不吸合。 */
 class RelayAutomation {
 public:
   void attach(Relay& relay, RelaySettings& settings) {
@@ -33,6 +34,10 @@ public:
     _onAt = 0;
     _offAt = 0;
     _want = false;
+    _eventUntil = 0;
+    _prevState = STATE_UNKNOWN;
+    _pauseSince = 0;
+    _pauseDone = false;
   }
 
   /* 周期调用（建议 1s） */
@@ -45,6 +50,12 @@ public:
       _offAt = 0;
       return;
     }
+
+    if (_s->mode == RELAY_MODE_EVENT) {
+      updateEvent(st, now);
+      return;
+    }
+    _eventUntil = 0;   // 切出事件模式后清掉一次性计时
 
     if (_s->mode != RELAY_MODE_AUTO) {
       _onAt = 0;
@@ -118,6 +129,14 @@ public:
   bool want() const { return _want; }
   bool isOn() const { return _relay && _relay->state(); }
 
+  /* 事件模式下本次吸合剩余秒数（0=不在计时或一直吸合） */
+  unsigned long eventRemain(unsigned long now) const {
+    if (_s == nullptr || _s->mode != RELAY_MODE_EVENT) return 0;
+    if (_eventUntil == 0) return 0;
+    if ((long)(now - _eventUntil) >= 0) return 0;
+    return (_eventUntil - now) / 1000UL;
+  }
+
 private:
   Relay* _relay = nullptr;
   RelaySettings* _s = nullptr;
@@ -125,6 +144,50 @@ private:
   unsigned long _onAt = 0;
   unsigned long _offAt = 0;
   bool _want = false;
+
+  /* ---- 自动·事件模式 ---- */
+  unsigned long _eventUntil = 0;            // 本次吸合到期时刻，0=一直吸合
+  PrinterState _prevState = STATE_UNKNOWN;  // 上一次打印机状态（结束边沿检测）
+  unsigned long _pauseSince = 0;            // 本次暂停起点，0=当前不在暂停
+  bool _pauseDone = false;                  // 本次暂停是否已触发过
+
+  /* 自动·事件模式：打印结束 或 暂停超过 pause_min 分钟后吸合 event_run_min 分钟
+   * - 打印过程中不吸合（冬季避免全程抽冷风）；
+   * - 同一次暂停只触发一次；
+   * - 离线/断连不视为打印结束，只有状态明确变为 IDLE 才算。 */
+  void updateEvent(const PrinterStatus& st, unsigned long now) {
+    bool wasActive = (_prevState == STATE_PRINTING || _prevState == STATE_PAUSE);
+    bool finished  = wasActive && (st.state == STATE_IDLE);
+
+    if (st.state == STATE_PAUSE) {
+      if (_prevState != STATE_PAUSE) {   // 新一次暂停，重新计时
+        _pauseSince = now;
+        _pauseDone  = false;
+      }
+    } else {
+      _pauseSince = 0;
+      _pauseDone  = false;
+    }
+    _prevState = st.state;
+
+    bool pauseOut = (_pauseSince != 0) && !_pauseDone && (_s->pause_min > 0) &&
+                    (unsigned long)(now - _pauseSince) >= (unsigned long)_s->pause_min * 60000UL;
+
+    // 吸合到期自动断开（event_run_min = 0 表示一直吸合）
+    if (_eventUntil != 0 && (long)(now - _eventUntil) >= 0) {
+      _relay->set(false);
+      _eventUntil = 0;
+    }
+
+    if (finished || pauseOut) {
+      if (pauseOut) _pauseDone = true;   // 同一次暂停不重复触发
+      _relay->set(true);
+      _eventUntil = (_s->event_run_min > 0)
+                      ? now + (unsigned long)_s->event_run_min * 60000UL : 0;
+    }
+
+    _want = false;   // 事件模式没有"条件满足"的概念，页面显示为不适用
+  }
 
   /* 判断当前是否满足吸合条件 */
   bool conditionMet(const PrinterStatus& st) {

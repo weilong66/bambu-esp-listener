@@ -57,6 +57,8 @@ input[type=number]{font-variant-numeric:tabular-nums;}
 .checks input{width:auto;margin:0;accent-color:var(--accent);}
 .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
 .hint{color:var(--sub);font-size:12px;line-height:1.5;margin-top:10px;}
+.off{opacity:.4;}
+.tag{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid var(--line);border-radius:6px;font-size:10px;color:var(--sub);vertical-align:middle;}
 .foot{text-align:center;color:var(--sub);font-size:12px;padding:8px 0 22px;}
 a{color:var(--accent);text-decoration:none;}
 .err{color:var(--err);font-size:12px;margin-top:6px;min-height:14px;}
@@ -126,6 +128,7 @@ a{color:var(--accent);text-decoration:none;}
     <h2>继电器控制</h2>
     <div class="row"><span class="k"><span id="relayLed" class="led"></span><span id="relayState">…</span></span><span class="v" id="relayMode">—</span></div>
     <div class="row"><span class="k">自动目标</span><span class="v" id="relayWant">—</span></div>
+    <div class="row"><span class="k">本次吸合</span><span class="v" id="relayEvent">—</span></div>
     <div class="row"><span class="k">手动接管</span><span class="v" id="relayOverride">—</span></div>
     <div class="btns">
       <button class="on" onclick="relaySet(true)">开启</button>
@@ -137,26 +140,37 @@ a{color:var(--accent);text-decoration:none;}
     <div class="grid2" style="margin-top:14px">
       <div>
         <label>工作模式</label>
-        <select id="rMode">
+        <select id="rMode" onchange="applyModeState()">
           <option value="0">手动（仅网页开关）</option>
-          <option value="1">自动（按规则）</option>
+          <option value="1">自动·连续（按规则）</option>
+          <option value="2">自动·事件（结束后吸合）</option>
         </select>
-        <label>触发条件</label>
-        <div class="checks">
-          <label><input type="checkbox" id="tPrinting">打印中</label>
-          <label><input type="checkbox" id="tPaused">暂停</label>
-          <label><input type="checkbox" id="tError">故障</label>
-          <label><input type="checkbox" id="tTemp">温度阈值</label>
+        <div id="grpTrigger">
+          <label>触发条件<span class="tag">仅连续</span></label>
+          <div class="checks">
+            <label><input type="checkbox" id="tPrinting">打印中</label>
+            <label><input type="checkbox" id="tPaused">暂停</label>
+            <label><input type="checkbox" id="tError">故障</label>
+            <label><input type="checkbox" id="tTemp">温度阈值</label>
+          </div>
+        </div>
+        <div id="grpEvent">
+          <label>暂停超时阈值（分钟）<span class="tag">仅事件</span></label>
+          <input type="number" id="rPauseMin" min="0" max="1440" step="1" value="10">
+          <label>触发后吸合时长（分钟）<span class="tag">仅事件</span></label>
+          <input type="number" id="rEventRun" min="0" max="1440" step="1" value="30">
         </div>
       </div>
       <div>
-        <label>吸合延时（秒）</label>
-        <input type="number" id="rDelayOn" min="0" max="600" step="1" value="0">
-        <label>断开延时（秒）</label>
-        <input type="number" id="rDelayOff" min="0" max="600" step="1" value="0">
-        <label>温度阈值（°C，0=禁用）</label>
-        <input type="number" id="rTemp" min="0" max="300" step="1" value="0">
-        <label>手动接管时长（分钟，0=不接管）</label>
+        <div id="grpContinuous">
+          <label>吸合延时（秒）<span class="tag">仅连续</span></label>
+          <input type="number" id="rDelayOn" min="0" max="600" step="1" value="0">
+          <label>断开延时（秒）<span class="tag">仅连续</span></label>
+          <input type="number" id="rDelayOff" min="0" max="600" step="1" value="0">
+          <label>温度阈值（°C，0=禁用）<span class="tag">仅连续</span></label>
+          <input type="number" id="rTemp" min="0" max="300" step="1" value="0">
+        </div>
+        <label>手动接管时长（分钟，0=不接管）<span class="tag">通用</span></label>
         <input type="number" id="rOverride" min="0" max="120" step="1" value="5">
       </div>
     </div>
@@ -165,7 +179,7 @@ a{color:var(--accent);text-decoration:none;}
       <button type="button" onclick="loadConfig()">重新载入</button>
     </div>
     <div class="err" id="relayMsg"></div>
-    <div class="hint">自动模式：满足任一勾选条件时吸合（可叠加延时）；条件消失后按“断开延时”释放。温度阈值取喷嘴与热床的较大值。手动开关会临时接管设定分钟数，期间忽略自动规则。上电始终为断开态。</div>
+    <div class="hint">自动·连续：满足任一勾选条件时吸合（可叠加延时），条件消失后按“断开延时”释放。自动·事件：打印过程中不吸合，仅在打印结束或暂停超过阈值时吸合指定时长。温度阈值取喷嘴与热床的较大值。手动开关会临时接管设定分钟数，期间忽略自动规则。上电始终为断开态。</div>
   </section>
 
 <div class="settings">
@@ -202,7 +216,7 @@ a{color:var(--accent);text-decoration:none;}
 <p class="foot"><a href="/update">OTA 固件更新</a></p>
 <script>
 var STATE_MAP={idle:'空闲',printing:'打印中',paused:'已暂停',error:'错误',unknown:'未知',offline:'离线'};
-var MODE_MAP={0:'手动',1:'自动'};
+var MODE_MAP={0:'手动',1:'自动·连续',2:'自动·事件'};
 function el(id){return document.getElementById(id);}
 function fmtTime(s){if(!s||s<=0)return '—';var h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h>0?h+'h '+m+'m':m+'m';}
 function fmtUp(s){if(!s)return '0m';var d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);return (d?d+'d ':'')+(h?h+'h ':'')+m+'m';}
@@ -287,6 +301,7 @@ async function refreshRelay(){
     setV('relayState',d.on?'已闭合 (ON)':'已断开 (OFF)');
     setV('relayMode',(MODE_MAP[d.mode]||'手动')+'模式');
     setV('relayWant',d.mode===1?(d.want?'满足条件':'未满足'):'不适用');
+    setV('relayEvent',d.mode===2?(d.event_remain>0?('剩 '+fmtTime(d.event_remain)):(d.on?'一直吸合':'未触发')):'不适用');
     setV('relayOverride',d.override?('接管中，剩余 '+fmtTime(d.override_remain)):'无');
     setBadge('relayBadge',d.on?'继电器 ON':'继电器 OFF',d.on?'ok':'');
   }catch(e){}
@@ -302,6 +317,20 @@ async function relayToggle(){
     await fetch('/api/relay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({toggle:true})});
     await refreshRelay();
   }catch(e){el('relayErr').textContent='继电器操作失败';}
+}
+function setGroupEnabled(id,enabled){
+  var box=el(id);
+  if(!box)return;
+  box.classList.toggle('off',!enabled);
+  var list=box.querySelectorAll('input,select');
+  for(var i=0;i<list.length;i++)list[i].disabled=!enabled;
+}
+function applyModeState(){
+  var m=parseInt(el('rMode').value,10);
+  var auto=m===1,ev=m===2;
+  setGroupEnabled('grpTrigger',auto);
+  setGroupEnabled('grpContinuous',auto);
+  setGroupEnabled('grpEvent',ev);
 }
 function relayTriggerMask(){
   var m=0;
@@ -320,7 +349,9 @@ async function saveRelay(){
     delay_on:parseInt(el('rDelayOn').value||'0',10),
     delay_off:parseInt(el('rDelayOff').value||'0',10),
     temp_threshold:parseInt(el('rTemp').value||'0',10),
-    override_min:parseInt(el('rOverride').value||'0',10)
+    override_min:parseInt(el('rOverride').value||'0',10),
+    pause_min:parseInt(el('rPauseMin').value||'0',10),
+    event_run_min:parseInt(el('rEventRun').value||'0',10)
   };
   el('relayMsg').textContent='保存中…';
   try{
@@ -372,6 +403,9 @@ async function loadConfig(){
     el('rDelayOff').value=d.relay_delay_off||0;
     el('rTemp').value=d.relay_temp_threshold||0;
     el('rOverride').value=(d.relay_override_min!==undefined)?d.relay_override_min:5;
+    el('rPauseMin').value=(d.relay_pause_min!==undefined)?d.relay_pause_min:10;
+    el('rEventRun').value=(d.relay_event_run_min!==undefined)?d.relay_event_run_min:30;
+    applyModeState();
     applyFeatures(d);
   }catch(e){}
 }

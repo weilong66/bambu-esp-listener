@@ -101,6 +101,7 @@ void setup() {
 
   storage.begin();
   config = storage.load();
+  Serial.printf("[Storage] ssid=\"%s\" printer=\"%s\"\n", config.wifi_ssid, config.printer_ip);
 
   // 规则引擎引用 config.relay，网页修改后立即生效
   relayAuto.attach(relay, config.relay);

@@ -13,7 +13,7 @@
 
 // ---- 持久化 ----
 #define CONFIG_MAGIC    0x4C534231UL  // "BSL1"
-#define CONFIG_VERSION  2             // v2：新增继电器规则配置
+#define CONFIG_VERSION  3             // v3：继电器新增"自动·事件"模式参数
 
 // ---- 时序 ----
 #define WIFI_CONNECT_TIMEOUT     20000UL
@@ -129,17 +129,22 @@
 
 enum RelayMode : uint8_t {
   RELAY_MODE_MANUAL = 0,   // 仅手动开关
-  RELAY_MODE_AUTO   = 1    // 按规则自动
+  RELAY_MODE_AUTO   = 1,   // 自动·连续：按触发条件吸合，条件消失后延时断开
+  RELAY_MODE_EVENT  = 2    // 自动·事件：打印结束 / 暂停超时后吸合指定时长
 };
 
 /* 继电器规则配置（随 DeviceConfig 一起持久化） */
 struct RelaySettings {
   uint8_t  mode           = RELAY_MODE_MANUAL;  // 默认手动，避免意外动作
-  uint8_t  trigger        = RELAY_TRIG_PRINTING;// 触发条件掩码
+  uint8_t  trigger        = RELAY_TRIG_PRINTING;// 触发条件掩码（仅自动·连续使用）
   uint16_t delay_on       = 60;                  // 满足条件后延时吸合（秒）
   uint16_t delay_off      = 60;                  // 条件消失后延时断开（秒）
   int16_t  temp_threshold = 200;                  // 温度阈值 °C，0=禁用
   uint16_t override_min   = 2;                  // 手动操作接管分钟，0=不接管
+
+  // ---- v3：自动·事件模式（打印过程中不吸合）----
+  uint16_t pause_min      = 10;                 // 暂停超过该分钟数触发吸合（0=禁用暂停触发）
+  uint16_t event_run_min  = 30;                 // 触发后吸合分钟数，0=一直吸合到手动关闭
 };
 
 /* =================================================================

@@ -10,11 +10,12 @@
 
 AI产出的设计方案：[PLAN.md](PLAN.md)
 
----
+***
 
-2026.12.28：项目持续运行了将近两个月，修复一个恶性BUG，其余功能基本没有问题，可以长期运行。主分支非必要不再维护，如需额外功能，请自行让AI开发。
+日志：
 
-
+- 2026.12.28：此示例用项目持续运行了将近两个月，修复一个恶性BUG，其余功能基本没有问题，可以长期运行。主分支非必要不再维护，如需额外功能，请自行让AI开发。
+- 2027.01.01：创建 dev 分支，按个人需求增添新功能：仅在打印后触发继电器吸合，避免冬季在打印时排气影响打印温度并间接影响打印质量。
 
 ## 功能
 
@@ -40,12 +41,12 @@ AI产出的设计方案：[PLAN.md](PLAN.md)
 
 ## 硬件清单
 
-| 部件                | 说明                                                         |
-| ------------------- | ------------------------------------------------------------ |
-| ESP-01S             | AI-Thinker，1MB Flash，80KB RAM                              |
-| ESP-01S Relay       | ESP-01S 继电器模块，5V 供电，GPIO0 控制，低电平触发，10A/250VAC |
-| 5V 电源             | **≥250mA**，勿用 CH340 串口板供电                            |
-| CH340C 下载器(建议) | 仅首次烧录需要，后续可走 OTA                                 |
+| 部件             | 说明                                            |
+| -------------- | --------------------------------------------- |
+| ESP-01S        | AI-Thinker，1MB Flash，80KB RAM                 |
+| ESP-01S Relay  | ESP-01S 继电器模块，5V 供电，GPIO0 控制，低电平触发，10A/250VAC |
+| 5V 电源          | **≥250mA**，勿用 CH340 串口板供电                     |
+| CH340C 下载器(建议) | 仅首次烧录需要，后续可走 OTA                              |
 
 ### 接线
 
@@ -114,6 +115,9 @@ struct RelaySettings {
   uint16_t delay_off      = 0;    // 断开延时（秒）
   int16_t  temp_threshold = 0;    // 温度阈值 °C，0=禁用
   uint16_t override_min   = 5;    // 手动接管分钟，0=不接管
+  // v3：自动·事件模式
+  uint16_t pause_min      = 10;   // 暂停超过该分钟数触发吸合（0=禁用暂停触发）
+  uint16_t event_run_min  = 30;   // 触发后吸合分钟数，0=一直吸合到手动关闭
 };
 ```
 
@@ -129,7 +133,10 @@ struct RelaySettings {
 工作模式：
 
 - **手动**：只接受网页/接口开关，不自动动作（默认）。
-- **自动**：满足任一触发条件时吸合，条件消失后释放。
+- **自动·连续**：满足任一触发条件时吸合，条件消失后释放（v2 行为）。
+- **自动·事件**：打印过程中不吸合；打印结束或暂停超过 `pause_min` 分钟后吸合 `event_run_min` 分钟，随后自动断开（冬季避免全程抽冷风）。
+  - 如果触发吸合到吸合到期这段时间里，打印机又恢复打印，不会打断吸合，仍会继续吸合设置的 `event_run_min` 分钟后再断开。
+  - 如果这期间又重新暂停超过 `pause_min` 分钟，仍会正常触发吸合，此时吸合时间会重新计时，直到到期自动断开。（相当于延长了已经启动的吸合时间）
 
 触发条件（可多选，掩码 `trigger`）：
 
@@ -149,7 +156,23 @@ struct RelaySettings {
 | `temp_threshold` | 温度阈值 °C，0=禁用温度条件          |
 | `override_min`   | 手动操作后接管分钟数，期间自动规则暂停，0=不接管 |
 
+自动·事件模式专用：
+
+| 参数              | 说明                      |
+| --------------- | ----------------------- |
+| `pause_min`     | 暂停超过该分钟数即吸合，0=禁用暂停触发    |
+| `event_run_min` | 触发后吸合时长（分钟），0=一直吸合到手动关闭 |
+
+事件模式的判定规则：
+
+- **打印结束**：状态由 `RUNNING/PAUSE` 变为空闲（`IDLE`，含 FINISH/取消）时立即吸合。
+- **暂停超时**：同一次暂停只触发一次，避免长时间暂停反复通断。
+- **MQTT 断连（offline）不算打印结束**，网络抖动不会误开风扇。
+- 吸合到达 `event_run_min` 后自动断开；若期间再次命中事件，计时重新开始。
+
 规则引擎每 1 秒执行一次；规则修改经 `/api/relay`（`settings`）保存到 EEPROM 并立即生效。上电始终为断开态（`RELAY_POWER_ON_STATE=false`），运行态不持久化。
+
+> 从 v2 固件升级时 EEPROM 版本号升到 3：加载逻辑**保留 WiFi 与打印机配置**，新增字段取默认值，升级后不需要重新配网。
 
 ***
 
@@ -181,18 +204,17 @@ struct RelaySettings {
 2. 在库管理器中安装以下库：
    - ArduinoJson（仅支持 v6.x，建议 v6.21.3）
    - PubSubClient（建议 v2.8+）
-
 3. 在开发板管理器中安装 ESP8266 开发板管理器（建议 v3.1.2+）
 4. 安装成功后，依次点击：工具 -> 开发板 -> esp8266 -> Generic ESP8266 Module
 
 ### 2. 开发板设置（Generic ESP8266 Module）
 
-| 选项          | 值                            |
+| 选项            | 值                             |
 | ------------- | ----------------------------- |
 | Upload Speed  | 115200                        |
 | Flash Size    | **1MB (FS:64KB OTA:\~470KB)** |
 | Flash Mode    | DOUT                          |
-| Reset Method  | 默认                          |
+| Reset Method  | 默认                            |
 | CPU Frequency | 80 MHz                        |
 
 - 未提及的配置保持默认即可。
@@ -203,6 +225,7 @@ struct RelaySettings {
 
 1. 把 ESP-01S 插到 CH340C 下载烧录器上，然后将烧录器插到电脑上。
 2. 在设备管理器检查并记下烧录器的端口。
+   - 如果未识别，需要下载安装烧录器的驱动：[CH341SER.EXE](https://www.wch.cn/downloads/CH341SER_EXE.html) （安装后需要插拔一次）
 3. 在 Arduino IDE 中选择 `工具 -> 端口` ，在其中选择烧录器的端口。
 4. Arduino IDE 点击上传
 
@@ -331,7 +354,7 @@ curl -X POST http://192.168.1.50/api/relay -H "Content-Type: application/json" -
 
 - Bambu 打印机 API 协议文档：[Doridian/OpenBambuAPI](https://github.com/Doridian/OpenBambuAPI)（本地缓存见 `doc/mqtt.md`）
 - ESP8266 HTTP OTA 实现参考：[kldzj/esphome-chamber-sentinel](https://github.com/kldzj/esphome-chamber-sentinel)
-- WiFi AP 配置模式 + Web Dashboard 风格参考：[vr6syncro/Bambulab_Esp32_LEDController](https://github.com/vr6syncro/Bambulab_Esp32_LEDController)
+- WiFi AP 配置模式 + Web Dashboard 风格参考：[vr6syncro/Bambulab\_Esp32\_LEDController](https://github.com/vr6syncro/Bambulab_Esp32_LEDController)
 - 继电器控制参考：继电器模块商家提供的继电器电路图和参考固件源码。
 
 > 其余未提到的设计则来源于AI自行发挥和实际使用后新产生的个性化需求。
